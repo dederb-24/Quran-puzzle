@@ -6,14 +6,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: write   # untuk mengunggah APK ke Release
 
 concurrency:
   group: android
   cancel-in-progress: true
 
 env:
-  APP_ID: com.dederb.quranpuzzle
+  APP_ID: com.dederb.quranpuzzle   # JANGAN diubah: nama paket harus tetap agar update menimpa versi lama
   KEY_ALIAS: quranpuzzle
 
 jobs:
@@ -22,13 +22,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Periksa kunci tanda tangan
+      - name: Periksa kunci tanda tangan (GitHub Secrets)
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then
-            echo "::error::Secret keystore belum diisi"
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 dan/atau ANDROID_KEYSTORE_PASSWORD belum diisi (Settings > Secrets and variables > Actions)."
             exit 1
           fi
 
@@ -43,7 +43,7 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Buka zip sumber
+      - name: Buka zip sumber (untuk upload lewat HP; dilewati jika tidak ada zip)
         run: |
           shopt -s nullglob
           for z in *.zip; do
@@ -58,10 +58,10 @@ jobs:
           done
           rm -rf _src
 
-      - name: Build situs
+      - name: Build situs (unduh teks Juz 30)
         run: python build.py --no-zip
 
-      - name: Siapkan proyek Android
+      - name: Siapkan proyek Android (Capacitor)
         run: |
           mkdir capapp && cd capapp
           cp -r ../dist/site www
@@ -77,7 +77,7 @@ jobs:
           pip install --quiet pillow
           python ../tools/make_android_icons.py android/app/src/main/res
 
-      - name: Atur versi
+      - name: Atur versi (versionCode naik tiap build)
         run: |
           cd capapp/android/app
           VC=${{ github.run_number }}
@@ -86,7 +86,7 @@ jobs:
           grep -nE "applicationId|versionCode|versionName" build.gradle
           echo "VERSION_NAME=$VN" >> "$GITHUB_ENV"
 
-      - name: Build APK
+      - name: Build APK (release, belum bertanda tangan)
         run: |
           cd capapp/android
           chmod +x gradlew
@@ -99,13 +99,14 @@ jobs:
         run: |
           set -e
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          echo "$KS_B64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.p12"
           UNSIGNED=$(ls capapp/android/app/build/outputs/apk/release/*.apk | head -1)
           "$BT/zipalign" -p -f 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KS_PASS --out quran-puzzle.apk "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" verify --print-certs quran-puzzle.apk | head -3
           rm -f "$RUNNER_TEMP/release.p12"
+          ls -la quran-puzzle.apk
 
       - name: Simpan APK sebagai artifact
         uses: actions/upload-artifact@v4
@@ -113,14 +114,14 @@ jobs:
           name: quran-puzzle-apk
           path: quran-puzzle.apk
 
-      - name: Terbitkan APK ke Release apk-latest
+      - name: Terbitkan APK ke Release "apk-latest"
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
           name: Quran Puzzle APK (terbaru)
           body: |
-            Unduh quran-puzzle.apk lalu ketuk untuk memasang.
-            Jika sudah terpasang, APK ini memperbarui tanpa uninstall.
+            Unduh **quran-puzzle.apk** di bawah, lalu ketuk untuk memasang.
+            Jika aplikasi sudah terpasang, APK ini akan memperbaruinya tanpa uninstall.
             Versi: ${{ env.VERSION_NAME }}
           files: quran-puzzle.apk
           make_latest: true
