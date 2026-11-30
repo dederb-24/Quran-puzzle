@@ -1,0 +1,65 @@
+name: Build & Deploy
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Buka zip sumber
+        run: |
+          shopt -s nullglob
+          for z in *.zip; do
+            echo "Membuka $z"
+            rm -rf _src && mkdir _src
+            unzip -oq "$z" -d _src
+            if [ "$(find _src -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ] && [ -d "$(find _src -mindepth 1 -maxdepth 1)" ]; then
+              cp -a "$(find _src -mindepth 1 -maxdepth 1)"/. .
+            else
+              cp -a _src/. .
+            fi
+          done
+          rm -rf _src
+      - name: Build
+        run: python build.py
+      - name: Simpan zip sebagai artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quran-puzzle-zip
+          path: dist/quran-puzzle.zip
+      - name: Lampirkan zip ke Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/quran-puzzle.zip
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
