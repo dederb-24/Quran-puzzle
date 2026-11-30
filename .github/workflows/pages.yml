@@ -1,28 +1,48 @@
-name: Build & Deploy
+name: Build APK
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: android
   cancel-in-progress: true
 
+env:
+  APP_ID: com.dederb.quranpuzzle
+  KEY_ALIAS: quranpuzzle
+
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Periksa kunci tanda tangan
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then
+            echo "::error::Secret keystore belum diisi"
+            exit 1
+          fi
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
       - name: Buka zip sumber
         run: |
           shopt -s nullglob
@@ -37,29 +57,70 @@ jobs:
             fi
           done
           rm -rf _src
-      - name: Build
-        run: python build.py
-      - name: Simpan zip sebagai artifact
+
+      - name: Build situs
+        run: python build.py --no-zip
+
+      - name: Siapkan proyek Android
+        run: |
+          mkdir capapp && cd capapp
+          cp -r ../dist/site www
+          cat > package.json <<'JSON'
+          {"name":"quran-puzzle-android","private":true,"version":"1.0.0"}
+          JSON
+          npm install --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          cat > capacitor.config.json <<JSON
+          {"appId":"$APP_ID","appName":"Quran Puzzle","webDir":"www","server":{"androidScheme":"https"}}
+          JSON
+          npx cap add android
+          npx cap sync android
+          pip install --quiet pillow
+          python ../tools/make_android_icons.py android/app/src/main/res
+
+      - name: Atur versi
+        run: |
+          cd capapp/android/app
+          VC=${{ github.run_number }}
+          VN="1.0.$VC"
+          sed -i "s/versionCode [0-9]*/versionCode $VC/; s/versionName \"[^\"]*\"/versionName \"$VN\"/" build.gradle
+          grep -nE "applicationId|versionCode|versionName" build.gradle
+          echo "VERSION_NAME=$VN" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: |
+          cd capapp/android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --console=plain
+
+      - name: Tanda tangan APK
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -e
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          UNSIGNED=$(ls capapp/android/app/build/outputs/apk/release/*.apk | head -1)
+          "$BT/zipalign" -p -f 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KS_PASS --out quran-puzzle.apk "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" verify --print-certs quran-puzzle.apk | head -3
+          rm -f "$RUNNER_TEMP/release.p12"
+
+      - name: Simpan APK sebagai artifact
         uses: actions/upload-artifact@v4
         with:
-          name: quran-puzzle-zip
-          path: dist/quran-puzzle.zip
-      - name: Lampirkan zip ke Release
-        if: startsWith(github.ref, 'refs/tags/v')
+          name: quran-puzzle-apk
+          path: quran-puzzle.apk
+
+      - name: Terbitkan APK ke Release apk-latest
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/quran-puzzle.zip
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist/site
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          tag_name: apk-latest
+          name: Quran Puzzle APK (terbaru)
+          body: |
+            Unduh quran-puzzle.apk lalu ketuk untuk memasang.
+            Jika sudah terpasang, APK ini memperbarui tanpa uninstall.
+            Versi: ${{ env.VERSION_NAME }}
+          files: quran-puzzle.apk
+          make_latest: true
