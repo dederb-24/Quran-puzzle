@@ -1,0 +1,44 @@
+name: Kelola akses
+
+# Jalankan dari tab Actions → "Kelola akses" → Run workflow. Isi email Google pembeli.
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: 'Email Google pembeli'
+        required: true
+      aksi:
+        description: 'tambah = beri akses, hapus = cabut akses, cek = lihat status'
+        required: true
+        default: 'tambah'
+        type: choice
+        options: [tambah, hapus, cek]
+
+jobs:
+  akses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Buka zip sumber (jika ada)
+        run: |
+          shopt -s nullglob
+          for z in *.zip; do
+            rm -rf _src && mkdir _src
+            unzip -oq "$z" -d _src
+            if [ "$(find _src -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ] && [ -d "$(find _src -mindepth 1 -maxdepth 1)" ]; then
+              cp -a "$(find _src -mindepth 1 -maxdepth 1)"/. .
+            else
+              cp -a _src/. .
+            fi
+          done
+          rm -rf _src
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --prefix tools firebase-admin@12 --no-audit --no-fund
+      - name: Jalankan
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          EMAIL: ${{ inputs.email }}
+          AKSI: ${{ inputs.aksi }}
+        run: node tools/akses.js
