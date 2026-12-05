@@ -1,0 +1,36 @@
+name: Ekstrak zip otomatis
+
+on:
+  push:
+    paths:
+      - '*.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ekstrak semua zip di folder utama
+        run: |
+          shopt -s nullglob
+          files=(*.zip)
+          if [ ${#files[@]} -eq 0 ]; then echo "Tidak ada zip, selesai."; exit 0; fi
+          for z in "${files[@]}"; do
+            echo "Mengekstrak $z"
+            # js/config.js (kunci Firebase) tidak pernah ditimpa
+            unzip -o "$z" -x "js/config.js" "*/js/config.js" "__MACOSX/*"
+            git rm -q -f "$z"
+          done
+
+      - name: Simpan hasil ke repo
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Ekstrak otomatis dari zip"
+          git push
+          
