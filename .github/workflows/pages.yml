@@ -56,6 +56,24 @@ jobs:
         run: |
           npm install --prefix tools firebase-admin@12 --no-audit --no-fund
           node tools/upload_content.js
+      - name: Siapkan cabang "cloudflare" (situs jadi untuk Cloudflare)
+        run: |
+          rm -rf _cf && mkdir _cf && cp -a dist/site/. _cf/
+          cat > _cf/wrangler.jsonc <<'EOF'
+          {
+            "name": "quranpuzzle",
+            "compatibility_date": "2025-01-01",
+            "assets": { "directory": "./" }
+          }
+          EOF
+          printf 'wrangler.jsonc\n.assetsignore\n.git\n' > _cf/.assetsignore
+          cd _cf
+          git init -q -b cloudflare
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "Situs jadi (otomatis dari Build & Deploy)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:cloudflare
       - name: Simpan zip sebagai artifact
         uses: actions/upload-artifact@v4
         with:
@@ -80,3 +98,4 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+        
